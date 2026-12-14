@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, Fragment } from 'react'
 import { apiAdminLeads } from '../api'
+import GrantLessonForm from './GrantLessonForm'
 import { Loader, Flame, PlayCircle, Clock, MessageCircle, Users } from 'lucide-react'
 
 const waLink = (phone) => {
@@ -20,7 +21,7 @@ const fmtDate = (iso) => {
   try { return new Date(iso).toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit' }) } catch { return '—' }
 }
 
-export default function AdminPage({ adminKey }) {
+export default function AdminPage({ adminKey, tutorialsData }) {
   const [leads, setLeads] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -45,11 +46,24 @@ export default function AdminPage({ adminKey }) {
   }), [leads])
 
   if (loading) return <Center><Loader size={36} className="animate-spin text-[#7E3F55]" /></Center>
+  if (error && error !== 'מפתח כניסה שגוי.') {
+    // Leads failed to load: still show the lesson form (it reports its own errors).
+    return (
+      <div dir="rtl" className="min-h-screen bg-[#FFFFFF] text-[#2B2724] font-sans">
+        <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+          <GrantLessonForm adminKey={adminKey} tutorialsData={tutorialsData} />
+          <p className="text-lg font-bold">{error}</p>
+        </main>
+      </div>
+    )
+  }
   if (error) return <Center><p className="text-lg font-bold text-[#2B2724]">{error}</p></Center>
 
   return (
     <div dir="rtl" className="min-h-screen bg-[#FFFFFF] text-[#2B2724] font-sans">
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+        <GrantLessonForm adminKey={adminKey} tutorialsData={tutorialsData} />
+
         <h1 className="text-2xl md:text-3xl font-bold mb-1">לידים ומעקב מעורבות</h1>
         <p className="text-[#6B625C] mb-6">מדורג לפי כמה כל אחת באמת צפתה. הכי מעורבות למעלה.</p>
 

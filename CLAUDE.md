@@ -32,6 +32,7 @@
 
 ## פעולות השרת (`action` ב-api/hub.js)
 - ציבורי: `registerLead`, `logProgress`, `adminLeads` (מוגן `ADMIN_KEY`), `trackEvent`.
+- `adminGrantLesson` (מוגן `ADMIN_KEY`): פתיחת הדרכה בודדת לקונה מהטופס בדף הניהול (`/?admin=<מפתח>`, רכיב `GrantLessonForm`). קיימת → ה-id מתווסף ל-`purchased_products` (סיסמה וחברות לא משתנים). חדשה → שורה עם `is_club_member=false` וסיסמה = הטלפון. כל פתיחה נרשמת ב-`hadracot_events` בשם `lesson_granted` עם `meta.before`/`after`, כך שאפשר לראות ולהחזיר. הדרכה בלי מספר בגיליון לא מופיעה ברשימה.
 - מאומת (email+password): `login`, `lastWatched`, `setCompleted`, `getNote`, `saveNote`, `listNotes`, `markOnboardingSeen`, `logMemberProgress`.
 
 ## כללים חשובים

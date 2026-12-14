@@ -266,6 +266,69 @@ export default async function handler(req, res) {
       return res.json({ leads: rows })
     }
 
+    // דף אדמין: פתיחת הדרכה בודדת לקונה. מוגן ב-ADMIN_KEY.
+    // קיימת → מוסיפים את ההדרכה ל-purchased_products (סיסמה וחברות לא נוגעים).
+    // לא קיימת → שורה חדשה: is_club_member=false, סיסמה = הטלפון (ספרות בלבד, עם 0 בהתחלה).
+    // כל פתיחה נרשמת ב-hadracot_events (lesson_granted) עם המצב הקודם — כדי שאפשר לבדוק ולהחזיר.
+    if (action === 'adminGrantLesson') {
+      if (!process.env.ADMIN_KEY || String(body.adminKey || '') !== process.env.ADMIN_KEY) {
+        return res.status(401).json({ error: 'admin' })
+      }
+      const tid = Number(body.tutorialId)
+      if (!email || !email.includes('@')) return res.status(400).json({ error: 'email' })
+      if (!Number.isFinite(tid) || tid <= 0) return res.status(400).json({ error: 'tutorial' })
+
+      const rawEmail = String(body.email || '').trim().toLowerCase()
+      const existing = (await getUser(email)) || (rawEmail !== email ? await getUser(rawEmail) : null)
+
+      if (existing) {
+        const before = existing.purchased_products || ''
+        const ids = csvToIds(before)
+        const already = ids.includes(tid)
+        const after = idsToCsv([...ids, tid])
+        if (!already) {
+          const { error } = await supabase
+            .from('hadracot_users')
+            .update({ purchased_products: after })
+            .eq('email', existing.email)
+          if (error) throw error
+        }
+        await supabase.from('hadracot_events').insert({
+          event_name: 'lesson_granted',
+          email: existing.email,
+          tutorial_id: tid,
+          meta: { created: false, before, after, already },
+        })
+        return res.json({
+          status: already ? 'already' : 'added',
+          name: existing.name || '',
+          isClubMember: existing.is_club_member === true,
+        })
+      }
+
+      let phone = String(body.phone || '').replace(/\D/g, '')
+      if (phone.startsWith('972')) phone = '0' + phone.slice(3)
+      if (phone && !phone.startsWith('0')) phone = '0' + phone
+      if (phone.length < 9) return res.status(400).json({ error: 'phone' })
+      const name = String(body.name || '').trim().slice(0, 100)
+      const { error } = await supabase.from('hadracot_users').insert({
+        email,
+        name,
+        password: phone,
+        is_club_member: false,
+        purchased_products: String(tid),
+        created_at: new Date().toISOString(),
+      })
+      if (error) throw error
+      await supabase.from('hadracot_events').insert({
+        event_name: 'lesson_granted',
+        email,
+        tutorial_id: tid,
+        meta: { created: true, before: null, after: String(tid) },
+      })
+      return res.json({ status: 'created', name, password: phone })
+    }
+
     // ---- מכאן ואילך: פעולות חברות המזוהות לפי מייל+סיסמה. סיסמה שגויה => 401 ----
     const user = email ? await getUser(email) : null
     const authed = user && String(user.password || '') === password && password !== ''
