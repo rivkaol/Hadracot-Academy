@@ -16,7 +16,7 @@
 | `src/api.js` | עוטף כל פעולה כ-`POST /api/hub` עם שדה `action`. הדפדפן לא נוגע ב-Supabase. |
 | `src/useCatalog.js` | מושך קטלוג הדרכות מ-Google Sheets (`SHEETS_URL`), עם `fallbackTutorialsData`. כולל אזהרת קונסול קבועה על מזהי הדרכה כפולים/חסרים. |
 | `src/constants.js` | `SHEETS_URL`, `themeConfig` (צבעי קטגוריות), קטגוריות ברירת מחדל. |
-| `src/components/*.jsx` | מסכים: `LandingHome` (בית למבקרת/טעימה), `MemberDashboard` (בית לחברה/VIP: רק ההדרכה הבאה, הסדרה הנוכחית וכפתור "לכל ההדרכות"), `ClubLibrary` ("כל ההדרכות" לחברה/VIP: שני נושאים, כל נושא נפתח לרשימה שלו, וחיפוש. הנושא הפתוח נשמר ב-`libraryTopic` ב-App, ו"חזרה" מדף הדרכה מחזירה לרשימה שממנה נכנסו דרך `returnView`), `TutorialsHub` ("כל ההדרכות" לרוכשת בודדת, עם מנעולים), `TutorialPage`, `JourneyTimeline`, `StepBadge`, `TrialWelcomeScreen`, `TrialTrackMapScreen`, `OnboardingOverlay`, `LoginScreen`, `LeadCaptureScreen`, `ProfilePage`, `AdminPage`, `SkeletonGallery`. |
+| `src/components/*.jsx` | מסכים: `LandingHome` (בית למבקרת/טעימה), `MemberDashboard` (בית לחברה/VIP: רק ההדרכה הבאה, הסדרה הנוכחית וכפתור "לכל ההדרכות"), `ClubLibrary` ("כל ההדרכות" לחברה/VIP: שני נושאים, כל נושא נפתח לרשימה שלו, וחיפוש. הנושא הפתוח נשמר ב-`libraryTopic` ב-App, ו"חזרה" מדף הדרכה מחזירה לרשימה שממנה נכנסו דרך `returnView`), `PurchaserHome` (בית לרוכשת בודדת: ההדרכות שקנתה למעלה, ומתחת `ClubTaste` = 4 הדרכות מהמועדון לפי המדף/הסדרה שלה + כפתור הצטרפות אחד. `ClubTaste` מופיע גם בתחתית `TutorialPage` להדרכה שקנתה), `TutorialsHub` ("כל ההדרכות" לרוכשת בודדת, עם מנעולים), `TutorialPage`, `JourneyTimeline`, `StepBadge`, `TrialWelcomeScreen`, `TrialTrackMapScreen`, `OnboardingOverlay`, `LoginScreen`, `LeadCaptureScreen`, `ProfilePage`, `AdminPage`, `SkeletonGallery`. |
 | `api/hub.js` | **"השומר"** — הפונקציה היחידה שניגשת ל-Supabase עם `service_role`. מנתב לפי `action`. |
 | `migration/*.sql` | הקמת טבלאות: `hadracot_users` (+`is_vip`, `has_seen_onboarding`), `hadracot_notes`, `hadracot_leads`, `hadracot_lead_progress`, `hadracot_member_progress`. |
 | `public/join*.html` | דפי טעימה סטטיים בנתיב `/join` — **fallback בלבד** מאז שהמעבר אחרי טעימה עבר to in-app (`TrialTrackMapScreen`). תוכן לא מסונכרן אוטומטית עם הקטלוג — לעדכן ידנית אם מקשרים אליהם. |
@@ -24,7 +24,7 @@
 | `vercel.json` | `cleanUrls` + rewrite של כל נתיב (מלבד `/api` ו-`/join`) ל-`index.html`. |
 
 ## 4 מצבי משתמשת (`useViewerState`)
-`visitor` (לא רשומה) → `LandingHome` · `trial` (נרשמה לטעימה) → `LandingHome` (בלי טופס) · `purchaser` (`is_club_member=false` + `purchased_products` לא ריק) → `MemberDashboard` עם מסלול נעול חלקית · `inactive` (מחוברת, בלי גישה בכלל) → מסך חידוש מנוי · `member`/`vip` (`is_club_member` ו/או `is_vip`) → `MemberDashboard` מלא. **חברה מחוברת (member/vip/purchaser/inactive) לעולם לא רואה תוכן מכירתי מחוץ למסך "מנוי לא פעיל".**
+`visitor` (לא רשומה) → `LandingHome` · `trial` (נרשמה לטעימה) → `LandingHome` (בלי טופס) · `purchaser` (`is_club_member=false` + `purchased_products` לא ריק) → `PurchaserHome` · `inactive` (מחוברת, בלי גישה בכלל) → מסך חידוש מנוי · `member`/`vip` (`is_club_member` ו/או `is_vip`) → `MemberDashboard` מלא. **חברה מחוברת (member/vip/inactive) לעולם לא רואה תוכן מכירתי מחוץ למסך "מנוי לא פעיל".** חריג (החלטה של רבקה, 14.12.2026): רוכשת בודדת רואה הזמנה שקטה למועדון (`ClubTaste`) בבית שלה ובתחתית ההדרכה שקנתה. מדידה: `checkout_click` עם `meta.from` = `purchaserHome`/`purchaserLesson`.
 
 ## זרימת נתונים
 `App.jsx` → `api.js` → `POST /api/hub` → `api/hub.js` (service_role) → Supabase.
