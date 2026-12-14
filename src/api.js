@@ -29,4 +29,5 @@ export const apiRegisterLead = (lead) => call('registerLead', lead) // { name, e
 export const apiGetTrialProgress = (p) => call('getTrialProgress', p) // { email, tutorialId } -> { maxSeconds, reachedLimit }
 export const apiLogProgress = (p) => call('logProgress', p) // { email, tutorialId, tutorialTitle, seconds, reachedLimit, newAttempt }
 export const apiAdminLeads = (adminKey) => call('adminLeads', { adminKey })
+export const apiAdminGrantLesson = (adminKey, p) => call('adminGrantLesson', { adminKey, ...p }) // p: { email, name, phone, tutorialId }
 export const apiTrackEvent = (p) => call('trackEvent', p) // { eventName, email, tutorialId, meta }
