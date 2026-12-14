@@ -9,6 +9,7 @@ import { findShelfOf } from '../lib/series'
 import SeriesShelf from './SeriesShelf'
 import { trackEvent } from '../lib/trackEvent'
 import StepBadge from './StepBadge'
+import { ClubTaste } from './PurchaserHome'
 
 const PREVIEW_SECONDS = 300 // חמש דקות טעימה חינם
 const IMAGE_FILE_RE = /\.(jpe?g|png|gif|webp|avif|svg)(\?|#|$)/i
@@ -42,6 +43,7 @@ export default function TutorialPage({
 }) {
   const cred = { email: userEmail, password: userPassword }
   const hasAccess = isClubMember || accessibleTutorialIds.includes(tutorial.id)
+  const isPurchaserViewer = !!userEmail && !isClubMember && accessibleTutorialIds.length > 0
   const viewerEmail = userEmail || leadEmail || '' // מי שנרשמה/מחוברת — למעקב מעורבות
   const totalSteps = getTrackTutorials(tutorialsData).length
   const iframeRef = useRef(null)
@@ -474,6 +476,20 @@ export default function TutorialPage({
             </aside>
           )}
         </div>
+
+        {/* Single-lesson purchaser who owns this lesson: quiet "next step" taste of the club after the lesson. */}
+        {isPurchaserViewer && hasAccess && (
+          <div className="mt-8 mb-10">
+            <ClubTaste
+              tutorialsData={tutorialsData}
+              ownedIds={accessibleTutorialIds}
+              email={userEmail}
+              from="purchaserLesson"
+              title="רוצה להמשיך מכאן?"
+              subtitle="ההדרכה הזו היא צעד אחד בדרך. אלה הצעדים שבאים אחריה במועדון."
+            />
+          </div>
+        )}
       </main>
     </div>
   )
