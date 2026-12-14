@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Sparkles, CheckCircle, ChevronLeft, BookOpen, Edit, Download, Loader, FileText, Crown } from 'lucide-react'
 import confetti from 'canvas-confetti'
-import Player from '@vimeo/player'
+import { getVideoPlayer, buildVideoSrc } from '../lib/videoPlayer'
 import { apiGetNote, apiSaveNote, apiSetCompleted, apiLogProgress, apiLogMemberProgress, apiGetTrialProgress } from '../api'
 import { getTrackTutorials } from '../lib/catalogHelpers'
 import { findShelfOf } from '../lib/series'
@@ -44,6 +44,8 @@ export default function TutorialPage({
   const viewerEmail = userEmail || leadEmail || '' // מי שנרשמה/מחוברת — למעקב מעורבות
   const totalSteps = getTrackTutorials(tutorialsData).length
   const iframeRef = useRef(null)
+  // יוטיוב אם יש youtubeId, אחרת וימאו (ראו src/lib/videoPlayer.js)
+  const video = buildVideoSrc(tutorial)
   const maxSecRef = useRef(0)
   const lastSentRef = useRef(0)
   const [gateOpen, setGateOpen] = useState(false)
@@ -58,7 +60,7 @@ export default function TutorialPage({
   // כדי שרענון/כניסה חוזרת לא ייתנו עוד 5 דקות מאפס.
   useEffect(() => {
     if (hasAccess || !iframeRef.current) return
-    const player = new Player(iframeRef.current)
+    const player = getVideoPlayer(iframeRef.current, video.kind)
     let cancelled = false
     let locked = false
     let firedQuarter = false
@@ -158,12 +160,12 @@ export default function TutorialPage({
       player.off('play', onPlay)
       if (!locked) logProgress(false, false) // שמירת זמן הצפייה הסופי ביציאה (רק אם עוד לא ננעלה)
     }
-  }, [hasAccess, tutorial.id, viewerEmail])
+  }, [hasAccess, tutorial.id, viewerEmail, video.src])
 
   // מעקב התקדמות לחברות/רוכשות עם גישה מלאה — טבלה נפרדת מהלידים, לא הייתה קיימת קודם.
   useEffect(() => {
     if (!hasAccess || !userEmail || !iframeRef.current) return
-    const player = new Player(iframeRef.current)
+    const player = getVideoPlayer(iframeRef.current, video.kind)
     let maxSec = 0
     let lastSent = 0
     trackEvent('lesson_started', { email: userEmail, tutorialId: tutorial.id })
@@ -184,7 +186,7 @@ export default function TutorialPage({
       send()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAccess, tutorial.id, userEmail])
+  }, [hasAccess, tutorial.id, userEmail, video.src])
   const [notes, setNotes] = useState('')
   const [isSaved, setIsSaved] = useState(false)
   const [isSavingAuto, setIsSavingAuto] = useState(false)
@@ -248,7 +250,6 @@ export default function TutorialPage({
     }
   }
 
-  const vimeoSrc = `https://player.vimeo.com/video/${tutorial.vimeoId?.toString().trim() || '76979871'}?${tutorial.vimeoHash ? `h=${tutorial.vimeoHash.toString().trim()}&` : ''}color=7E3F55&title=0&byline=0&portrait=0&badge=0&dnt=1&playsinline=1`
 
   return (
     <div className="flex-1 pb-[100px] md:pb-8">
@@ -258,11 +259,12 @@ export default function TutorialPage({
 
             <div className="bg-black aspect-video rounded-2xl overflow-hidden relative shadow-[0_10px_30px_rgba(0,0,0,0.1)] mb-6 border border-black/10">
               <iframe
+                key={video.src}
                 ref={iframeRef}
-                src={vimeoSrc}
+                src={video.src}
                 className="absolute top-0 left-0 w-full h-full"
                 frameBorder="0"
-                allow="autoplay; fullscreen; picture-in-picture"
+                allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
                 allowFullScreen
                 title={`הדרכה - ${tutorial.title}`}
               />

@@ -15,9 +15,14 @@ export function flattenTutorials(tutorialsData) {
 // "עוגנים", ההדרכה האחרונה, הכי גבוה). כך הסידור עובד לבד, בלי לתחזק תאריכים בגיליון.
 // הדרכה בלי סרטון אמיתי (ברירת המחדל) יורדת לסוף.
 const DEFAULT_VIMEO_ID = '76979871'
+// הדרכה חדשה שיש לה רק יוטיוב (בלי מספר וימאו, מ-12.2026) — חדשה מכל הדרכות וימאו.
+// ביניהן: לפי מספר ההדרכה בגיליון (id).
+const YOUTUBE_ONLY_BASE = 1e12
 export function newnessKey(tutorial) {
   const vimeo = String(tutorial?.vimeoId || '').trim()
-  return vimeo && vimeo !== DEFAULT_VIMEO_ID ? Number(vimeo) || 0 : 0
+  if (/^\d+$/.test(vimeo) && vimeo !== DEFAULT_VIMEO_ID) return Number(vimeo)
+  if (tutorial?.youtubeId) return YOUTUBE_ONLY_BASE + (Number(tutorial.id) || 0)
+  return 0
 }
 
 export function sortNewestFirst(tutorials) {
