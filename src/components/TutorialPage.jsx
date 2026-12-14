@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Sparkles, CheckCircle, ChevronLeft, BookOpen, Edit, Download, Loader, FileText, Crown } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import { getVideoPlayer, buildVideoSrc } from '../lib/videoPlayer'
+import YouTubeControls from './YouTubeControls'
 import { apiGetNote, apiSaveNote, apiSetCompleted, apiLogProgress, apiLogMemberProgress, apiGetTrialProgress } from '../api'
 import { getTrackTutorials } from '../lib/catalogHelpers'
 import { findShelfOf } from '../lib/series'
@@ -44,6 +45,7 @@ export default function TutorialPage({
   const viewerEmail = userEmail || leadEmail || '' // מי שנרשמה/מחוברת — למעקב מעורבות
   const totalSteps = getTrackTutorials(tutorialsData).length
   const iframeRef = useRef(null)
+  const videoBoxRef = useRef(null)
   // יוטיוב אם יש youtubeId, אחרת וימאו (ראו src/lib/videoPlayer.js)
   const video = buildVideoSrc(tutorial)
   const maxSecRef = useRef(0)
@@ -257,7 +259,7 @@ export default function TutorialPage({
         <div className="flex flex-col lg:flex-row gap-8">
           <div className="flex-1 w-full max-w-4xl">
 
-            <div className="bg-black aspect-video rounded-2xl overflow-hidden relative shadow-[0_10px_30px_rgba(0,0,0,0.1)] mb-6 border border-black/10">
+            <div ref={videoBoxRef} className="bg-black aspect-video rounded-2xl overflow-hidden relative shadow-[0_10px_30px_rgba(0,0,0,0.1)] mb-6 border border-black/10">
               <iframe
                 key={video.src}
                 ref={iframeRef}
@@ -268,6 +270,17 @@ export default function TutorialPage({
                 allowFullScreen
                 title={`הדרכה - ${tutorial.title}`}
               />
+
+              {video.kind === 'youtube' && (
+                <YouTubeControls
+                  key={video.src}
+                  iframeRef={iframeRef}
+                  containerRef={videoBoxRef}
+                  videoKey={video.src}
+                  poster={tutorial.imageUrl}
+                  title={tutorial.title}
+                />
+              )}
 
               {/* אינדיקטור טעימה רך — לא ספירה לחוצה מהשנייה הראשונה */}
               {!hasAccess && !gateOpen && (
