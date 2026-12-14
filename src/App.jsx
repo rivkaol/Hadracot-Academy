@@ -13,6 +13,7 @@ import LeadCaptureScreen from './components/LeadCaptureScreen'
 import AdminPage from './components/AdminPage'
 import ProfilePage from './components/ProfilePage'
 import TutorialsHub from './components/TutorialsHub'
+import PurchaserHome from './components/PurchaserHome'
 import TutorialPage from './components/TutorialPage'
 import MemberDashboard from './components/MemberDashboard'
 import LandingHome from './components/LandingHome'
@@ -789,15 +790,13 @@ export default function App() {
 
       {/* רוכשת בודדת: אינה חברת מועדון — האזור הקיים של ההדרכות שרכשה, לא Dashboard/מסלול/קהילה */}
       {view === 'home' && viewerState === 'purchaser' && (
-        <TutorialsHub
+        <PurchaserHome
           tutorialsData={tutorialsData}
-          onSelectTutorial={handleSelectTutorial}
           accessibleTutorialIds={accessibleTutorialIds}
-          isAuthenticated={isAuthenticated}
-          searchQuery=""
           completedTutorials={completedTutorials}
-          lastWatchedTutorial={lastWatchedTutorial}
-          isClubMember={false}
+          userName={userName}
+          userEmail={userEmail}
+          onSelectTutorial={handleSelectTutorial}
         />
       )}
 
