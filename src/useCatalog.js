@@ -1,5 +1,15 @@
 import { useState, useCallback } from 'react'
 import { SHEETS_URL, fallbackTutorialsData } from './constants'
+import { YOUTUBE_BY_VIMEO } from './lib/youtubeMap'
+
+// מזהה יוטיוב מקישור (watch?v=, youtu.be/, embed/, shorts/, live/) או מזהה בן 11 תווים.
+// מספר בלבד = וימאו, לא יוטיוב.
+function extractYoutubeId(raw) {
+  const s = String(raw || '').trim()
+  const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([\w-]{11})/)
+  if (m) return m[1]
+  return /^[\w-]{11}$/.test(s) && !/^\d+$/.test(s) ? s : null
+}
 
 // מפרק את עמודת הקבצים לרשימה. תומך בכמה קבצים/תמונות לשיעור, כל אחד בשורה נפרדת (או מופרד ב-;),
 // בפורמט "כותרת | קישור" (או רק קישור). שומר תאימות לאחור לעמודת "שם הקובץ להורדה" הישנה.
@@ -60,11 +70,23 @@ function parseCatalog(rawCatalog) {
   }
 
   catalog.forEach((tutorial) => {
-    let finalVimeoId =
-      tutorial.vimeoId || tutorial.vimeoid || tutorial['קישור להדרכה בוימאו'] || '76979871'
-    if (typeof finalVimeoId === 'string' && finalVimeoId.includes('vimeo.com')) {
+    const rawVideo = String(
+      tutorial.vimeoId || tutorial.vimeoid || tutorial['קישור להדרכה בוימאו'] || ''
+    ).trim()
+
+    // יוטיוב (לא רשום) — מחליף את וימאו (המנוי בוימאו הסתיים, 12.2026).
+    // הדרכות קיימות: מיפוי לפי מזהה וימאו ב-src/lib/youtubeMap.js (הגיליון לא השתנה).
+    // הדרכה חדשה: מדביקים קישור יוטיוב באותה עמודה בגיליון ("קישור להדרכה בוימאו"),
+    // כי סקריפט הגיליון מעביר רק עמודות מוכרות. מזהה וימאו = ספרות בלבד.
+    let finalVimeoId = rawVideo || '76979871'
+    if (finalVimeoId.includes('vimeo.com')) {
       finalVimeoId = finalVimeoId.split('/').pop().split('?')[0]
     }
+    const youtubeId =
+      extractYoutubeId(tutorial.youtubeId || tutorial.youtubeid || tutorial['קישור ליוטיוב']) ||
+      extractYoutubeId(rawVideo) ||
+      YOUTUBE_BY_VIMEO[finalVimeoId] ||
+      null
 
     let rawCat = String(
       tutorial.categoryLabel ||
@@ -89,6 +111,7 @@ function parseCatalog(rawCatalog) {
       title: tutorial.title ? String(tutorial.title) : tutorial['שם הדרכה'] || 'הדרכה ללא שם',
       description: tutorial.description || tutorial['תיאור קצר'] || '',
       vimeoId: finalVimeoId,
+      youtubeId,
       vimeoHash: tutorial.vimeoHash || tutorial.vimeohash || null,
       imageUrl: tutorial.imageUrl || tutorial.imageurl || tutorial['לינק לתמונה'] || null,
       pdfUrl: tutorial.pdfUrl || tutorial.pdfurl || tutorial['שם הקובץ להורדה'] || null,
