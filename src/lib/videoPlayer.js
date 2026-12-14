@@ -28,7 +28,7 @@ function loadYouTubeApi() {
 }
 
 function createYouTubeAdapter(iframe) {
-  const handlers = { play: new Set(), timeupdate: new Set() }
+  const handlers = { play: new Set(), timeupdate: new Set(), state: new Set() }
   let ytPlayer = null
   let tick = null
 
@@ -39,6 +39,7 @@ function createYouTubeAdapter(iframe) {
           events: {
             onReady: () => resolve(ytPlayer),
             onStateChange: (e) => {
+              handlers.state.forEach((fn) => fn(e.data))
               if (e.data === YT.PlayerState.PLAYING) {
                 handlers.play.forEach((fn) => fn())
                 if (!tick) {
@@ -59,7 +60,22 @@ function createYouTubeAdapter(iframe) {
 
   return {
     pause: () => ready.then((p) => p.pauseVideo()),
+    play: () => ready.then((p) => p.playVideo()),
+    seekTo: (sec) => ready.then((p) => p.seekTo(sec, true)),
     getCurrentTime: () => ready.then((p) => p.getCurrentTime() || 0),
+    getDuration: () => ready.then((p) => p.getDuration() || 0),
+    setPlaybackRate: (r) => ready.then((p) => p.setPlaybackRate(r)),
+    // כתוביות אוטומטיות בעברית של יוטיוב (ASR). API לא מתועד אבל יציב שנים.
+    setCaptions: (on) =>
+      ready.then((p) => {
+        if (on) {
+          p.loadModule?.('captions')
+          p.setOption?.('captions', 'track', { languageCode: 'iw' })
+        } else {
+          p.unloadModule?.('captions')
+        }
+      }),
+    getState: () => ready.then((p) => p.getPlayerState()),
     on: (evt, fn) => handlers[evt]?.add(fn),
     off: (evt, fn) => handlers[evt]?.delete(fn),
   }
@@ -83,6 +99,14 @@ export function buildVideoSrc(tutorial) {
       modestbranding: '1',
       playsinline: '1',
       hl: 'he',
+      // הנגן של יוטיוב בלי כפתורים משלו — הכפתורים שלנו ב-YouTubeControls,
+      // ושכבה שקופה מעליו חוסמת לחיצה על כותרת/לוגו/שיתוף של יוטיוב.
+      controls: '0',
+      disablekb: '1',
+      fs: '0',
+      iv_load_policy: '3',
+      cc_load_policy: '0',
+      cc_lang_pref: 'iw',
     })
     return {
       kind: 'youtube',
