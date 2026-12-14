@@ -558,7 +558,7 @@ export default function App() {
     if (nextTutorial) handleSelectTutorial(nextTutorial.tutorial)
   }
 
-  if (view === 'admin') return <AdminPage adminKey={adminKey} />
+  if (view === 'admin') return <AdminPage adminKey={adminKey} tutorialsData={tutorialsData} />
 
   if ((authLoading || catalogLoading) && view !== 'login' && view !== 'register') return <SkeletonGallery />
 
