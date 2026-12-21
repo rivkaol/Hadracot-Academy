@@ -391,7 +391,8 @@ export default function App() {
         // רענון שקט ברקע — מושך נתונים עדכניים ומאמת שהסיסמה עדיין תקפה
         if (data.email && data.password) {
           apiLogin(data.email, data.password)
-            .then(({ user }) => applyUser(user, data.password))
+            // השרת מחזיר אסימון כניסה; הוא נשמר במקום הסיסמה (גם מחליף סיסמה ישנה שנשמרה במכשיר)
+            .then(({ user, token }) => applyUser(user, token || data.password))
             .catch((e) => { if (e.status === 401) clearUser() })
         }
       } catch (e) {
@@ -417,8 +418,10 @@ export default function App() {
     setAuthLoading(true)
     setLoginError('')
     try {
-      const pw = password.trim()
-      const { user } = await apiLogin(email, pw)
+      const typed = password.trim()
+      const { user, token } = await apiLogin(email, typed)
+      // נשמר אסימון כניסה, לא הסיסמה עצמה
+      const pw = token || typed
       applyUser(user, pw)
 
       const current = pendingTutorial

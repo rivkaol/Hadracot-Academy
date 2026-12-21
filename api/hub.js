@@ -1,6 +1,7 @@
 // "השומר" — פונקציית שרת אחת שמדברת עם טבלת hadracot_users ב-Supabase.
 // המפתח הסודי (service_role) נשאר כאן בצד השרת ולעולם לא נחשף לאתר הציבורי.
 import { createClient } from '@supabase/supabase-js'
+import crypto from 'node:crypto'
 
 const supabase = createClient(
   process.env.SUPABASE_URL,
@@ -49,6 +50,67 @@ function normPhone(raw = '') {
   let d = String(raw).replace(/\D/g, '')
   if (d.startsWith('972')) d = '0' + d.slice(3)
   return d
+}
+
+// ---- אבטחה (21.12.2026) ----
+// אסימון כניסה: הדפדפן שומר אסימון חתום ל-30 יום במקום הטלפון/הסיסמה.
+// החתימה כוללת את הסיסמה השמורה, כך ששינוי סיסמה מנתק את כל המכשירים.
+const SESSION_DAYS = 30
+function sessionKey() {
+  const base = process.env.SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE || ''
+  return crypto.createHash('sha256').update('hadracot-session:' + base).digest()
+}
+function sign(email, exp, storedPw) {
+  return crypto.createHmac('sha256', sessionKey()).update(`${email}|${exp}|${storedPw}`).digest('base64url')
+}
+function makeToken(email, storedPw) {
+  const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400
+  return `v1.${Buffer.from(email).toString('base64url')}.${exp}.${sign(email, exp, storedPw)}`
+}
+function safeEqual(a, b) {
+  const A = Buffer.from(String(a))
+  const B = Buffer.from(String(b))
+  return A.length === B.length && crypto.timingSafeEqual(A, B)
+}
+function checkCredential(user, email, secret) {
+  if (!user || !secret) return false
+  const storedPw = String(user.password || '')
+  if (secret.startsWith('v1.')) {
+    const [, e64, expStr, sig] = secret.split('.')
+    const exp = Number(expStr)
+    if (!e64 || !sig || !Number.isFinite(exp) || exp < Date.now() / 1000) return false
+    if (Buffer.from(e64, 'base64url').toString() !== email) return false
+    return safeEqual(sig, sign(email, exp, storedPw))
+  }
+  return storedPw !== '' && safeEqual(storedPw, secret)
+}
+
+// הגבלת ניסיונות כושלים (מייל + IP), כדי שאי אפשר לנחש טלפונים או מפתח אדמין.
+const FAIL_WINDOW_MIN = 15
+const MAX_FAILS_PER_KEY = 8
+const MAX_FAILS_PER_IP = 30
+function clientIp(req) {
+  return String(req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || '').split(',')[0].trim() || 'unknown'
+}
+async function tooManyFails(key, ip) {
+  try {
+    const since = new Date(Date.now() - FAIL_WINDOW_MIN * 60000).toISOString()
+    const [{ count: byKey }, { count: byIp }] = await Promise.all([
+      supabase.from('hadracot_auth_failures').select('id', { count: 'exact', head: true }).eq('key', key).gte('created_at', since),
+      supabase.from('hadracot_auth_failures').select('id', { count: 'exact', head: true }).eq('ip', ip).gte('created_at', since),
+    ])
+    return (byKey || 0) >= MAX_FAILS_PER_KEY || (byIp || 0) >= MAX_FAILS_PER_IP
+  } catch (e) {
+    console.error('rate-limit check failed', e)
+    return false
+  }
+}
+async function recordFail(key, ip, kind) {
+  try {
+    await supabase.from('hadracot_auth_failures').insert({ key, ip, kind })
+  } catch (e) {
+    console.error('rate-limit record failed', e)
+  }
 }
 
 const csvToIds = (s) =>
@@ -103,26 +165,12 @@ export default async function handler(req, res) {
       const phoneNorm = normPhone(leadPhone)
       const now = new Date().toISOString()
 
-      // זיהוי מנויה שנרשמה בטעות כאורחת:
-      // 1) לפי המייל (המפתח בטבלת המנויות)  2) ואם לא — לפי הטלפון (שהוא הסיסמה).
-      let member = await getUser(email)
-      if (!member && phoneNorm) {
-        const { data: byPhone } = await supabase
-          .from('hadracot_users')
-          .select('*')
-          .eq('password', phoneNorm)
-          .limit(1)
-        member = (byPhone && byPhone[0]) || null
-      }
-      if (member) {
-        const storedPw = String(member.password || '')
-        // הטלפון שהזינה תואם לסיסמה השמורה → מכניסים אותה ישר כמנויה (התחברות אוטומטית).
-        if (phoneNorm && normPhone(storedPw) === phoneNorm) {
-          return res.json({ member: publicUser(member), password: storedPw })
-        }
-        // המייל מוכר אבל הטלפון לא תואם → שולחים אותה למסך התחברות עם המייל מוכן מראש.
-        return res.json({ knownMemberEmail: member.email })
-      }
+      // מנויה שנרשמה בטעות כאורחת → למסך ההתחברות עם המייל מוכן מראש.
+      // 21.12.2026 (אבטחה): אין יותר התחברות אוטומטית מטופס הליד, ואין חיפוש לפי טלפון.
+      // קודם, מי שהקלידה טלפון של חברה נכנסה לחשבון שלה וקיבלה את המייל שלה.
+      void phoneNorm
+      const member = await getUser(email)
+      if (member) return res.json({ knownMemberEmail: member.email })
 
       // אורחת רגילה — שמירה כליד + זרימה לגיליון גוגל
       await supabase.from('hadracot_leads').upsert(
@@ -229,7 +277,10 @@ export default async function handler(req, res) {
 
     // דף אדמין: כל הלידים עם סיכום מעורבות. מוגן במפתח סודי (ADMIN_KEY ב-Vercel).
     if (action === 'adminLeads') {
-      if (!process.env.ADMIN_KEY || String(body.adminKey || '') !== process.env.ADMIN_KEY) {
+      const ip = clientIp(req)
+      if (await tooManyFails('admin', ip)) return res.status(429).json({ error: 'rate' })
+      if (!process.env.ADMIN_KEY || !safeEqual(String(body.adminKey || ''), process.env.ADMIN_KEY)) {
+        await recordFail('admin', ip, 'admin')
         return res.status(401).json({ error: 'admin' })
       }
       const { data: leads } = await supabase.from('hadracot_leads').select('*').order('updated_at', { ascending: false })
@@ -271,7 +322,10 @@ export default async function handler(req, res) {
     // לא קיימת → שורה חדשה: is_club_member=false, סיסמה = הטלפון (ספרות בלבד, עם 0 בהתחלה).
     // כל פתיחה נרשמת ב-hadracot_events (lesson_granted) עם המצב הקודם — כדי שאפשר לבדוק ולהחזיר.
     if (action === 'adminGrantLesson') {
-      if (!process.env.ADMIN_KEY || String(body.adminKey || '') !== process.env.ADMIN_KEY) {
+      const ip = clientIp(req)
+      if (await tooManyFails('admin', ip)) return res.status(429).json({ error: 'rate' })
+      if (!process.env.ADMIN_KEY || !safeEqual(String(body.adminKey || ''), process.env.ADMIN_KEY)) {
+        await recordFail('admin', ip, 'admin')
         return res.status(401).json({ error: 'admin' })
       }
       const tid = Number(body.tutorialId)
@@ -326,16 +380,21 @@ export default async function handler(req, res) {
         tutorial_id: tid,
         meta: { created: true, before: null, after: String(tid) },
       })
-      return res.json({ status: 'created', name, password: phone })
+      return res.json({ status: 'created', name })
     }
 
     // ---- מכאן ואילך: פעולות חברות המזוהות לפי מייל+סיסמה. סיסמה שגויה => 401 ----
+    // password = הסיסמה מטופס הכניסה, או אסימון כניסה (v1.…) שנשמר בדפדפן.
+    const ip = clientIp(req)
+    if (await tooManyFails('u:' + email, ip)) return res.status(429).json({ error: 'rate' })
     const user = email ? await getUser(email) : null
-    const authed = user && String(user.password || '') === password && password !== ''
-    if (!authed) return res.status(401).json({ error: 'auth' })
+    if (!checkCredential(user, email, password)) {
+      await recordFail('u:' + email, ip, action === 'login' ? 'login' : 'action')
+      return res.status(401).json({ error: 'auth' })
+    }
 
     if (action === 'login') {
-      return res.json({ user: publicUser(user) })
+      return res.json({ user: publicUser(user), token: makeToken(email, String(user.password || '')) })
     }
 
     if (action === 'lastWatched') {
