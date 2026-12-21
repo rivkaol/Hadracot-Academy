@@ -31,7 +31,7 @@ export default function GrantLessonForm({ adminKey, tutorialsData }) {
       const who = r.name || form.name || form.email
       const text =
         r.status === 'created'
-          ? `נפתח. ${who} נרשמה עם ההדרכה "${lessonTitle}". כניסה: המייל שלה, וסיסמה ${r.password}.`
+          ? `נפתח. ${who} נרשמה עם ההדרכה "${lessonTitle}". כניסה: המייל שלה, והסיסמה היא מספר הטלפון שהוזן.`
           : r.status === 'added'
             ? `נפתח. ${who} כבר הייתה רשומה, וההדרכה "${lessonTitle}" נוספה לה. הסיסמה שלה נשארה כמו שהייתה.`
             : `${who} כבר הייתה פתוחה להדרכה "${lessonTitle}". לא שיניתי כלום.`
