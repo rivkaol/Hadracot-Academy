@@ -82,13 +82,24 @@ function checkCredential(user, email, secret) {
     if (Buffer.from(e64, 'base64url').toString() !== email) return false
     return safeEqual(sig, sign(email, exp, storedPw))
   }
-  return storedPw !== '' && safeEqual(storedPw, secret)
+  if (storedPw === '') return false
+  if (safeEqual(storedPw, secret)) return true
+  // הסיסמה היא הטלפון. מערכת התשלום שולחת אותו כמספר, ולכן ברוב החשבונות הוא נשמר בלי ה-0 בהתחלה.
+  // משווים את הטלפון בכל צורה (0501234567 / 501234567 / 972501234567 / עם מקפים) — זה אותו סוד בדיוק.
+  const a = phoneKey(storedPw)
+  const b = phoneKey(secret)
+  return a.length >= 8 && safeEqual(a, b)
+}
+function phoneKey(v) {
+  let d = String(v || '').replace(/\D/g, '')
+  if (d.startsWith('972')) d = d.slice(3)
+  return d.replace(/^0+/, '')
 }
 
 // הגבלת ניסיונות כושלים (מייל + IP), כדי שאי אפשר לנחש טלפונים או מפתח אדמין.
 const FAIL_WINDOW_MIN = 15
 const MAX_FAILS_PER_KEY = 8
-const MAX_FAILS_PER_IP = 30
+const MAX_FAILS_PER_IP = 30 // נספר רק לניסיונות עם מייל, כדי לא לחסום משתמשות שחולקות IP (סלולר)
 function clientIp(req) {
   return String(req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || '').split(',')[0].trim() || 'unknown'
 }
@@ -389,7 +400,7 @@ export default async function handler(req, res) {
     if (await tooManyFails('u:' + email, ip)) return res.status(429).json({ error: 'rate' })
     const user = email ? await getUser(email) : null
     if (!checkCredential(user, email, password)) {
-      await recordFail('u:' + email, ip, action === 'login' ? 'login' : 'action')
+      if (email) await recordFail('u:' + email, ip, action === 'login' ? 'login' : 'action')
       return res.status(401).json({ error: 'auth' })
     }
 
