@@ -1,0 +1,7 @@
+# academy.rivkaholtsberg.co.il
+# The public club page is /join. Everything else is the members' area (login required).
+User-agent: *
+Allow: /join
+Disallow: /api/
+
+Sitemap: https://academy.rivkaholtsberg.co.il/sitemap.xml
