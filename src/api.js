@@ -22,6 +22,7 @@ export const apiGetNote = (cred, tutorialId) => call('getNote', { ...cred, tutor
 export const apiSaveNote = (cred, tutorialId, text) => call('saveNote', { ...cred, tutorialId, text })
 export const apiListNotes = (cred) => call('listNotes', { ...cred })
 export const apiMarkOnboardingSeen = (cred) => call('markOnboardingSeen', { ...cred })
+export const apiCommunityLink = (cred) => call('communityLink', { ...cred }) // -> { url } רק לחברה מחוברת
 export const apiLogMemberProgress = (cred, p) => call('logMemberProgress', { ...cred, ...p }) // p: { tutorialId, seconds, durationSeconds, completed }
 
 // לידים ומעקב (פעולות ציבוריות, בלי סיסמה)
