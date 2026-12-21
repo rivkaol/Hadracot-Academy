@@ -103,17 +103,10 @@ export default async function handler(req, res) {
       const phoneNorm = normPhone(leadPhone)
       const now = new Date().toISOString()
 
-      // זיהוי מנויה שנרשמה בטעות כאורחת:
-      // 1) לפי המייל (המפתח בטבלת המנויות)  2) ואם לא — לפי הטלפון (שהוא הסיסמה).
-      let member = await getUser(email)
-      if (!member && phoneNorm) {
-        const { data: byPhone } = await supabase
-          .from('hadracot_users')
-          .select('*')
-          .eq('password', phoneNorm)
-          .limit(1)
-        member = (byPhone && byPhone[0]) || null
-      }
+      // זיהוי מנויה שנרשמה בטעות כאורחת: לפי המייל בלבד.
+      // 21.12.2026: בוטל החיפוש לפי טלפון בלבד. דרכו, מי שהקלידה טלפון של חברה עם מייל כלשהו
+      // נכנסה לחשבון שלה וקיבלה את המייל והסיסמה שלה. מייל + טלפון נכונים עדיין מכניסים ישר.
+      const member = await getUser(email)
       if (member) {
         const storedPw = String(member.password || '')
         // הטלפון שהזינה תואם לסיסמה השמורה → מכניסים אותה ישר כמנויה (התחברות אוטומטית).
