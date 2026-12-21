@@ -397,6 +397,14 @@ export default async function handler(req, res) {
       return res.json({ user: publicUser(user), token: makeToken(email, String(user.password || '')) })
     }
 
+    // קישור קבוצת הוואטסאפ של המועדון: רק לחברה/VIP מחוברת, מהשרת בלבד (לא בקוד הציבורי).
+    // הקישור עצמו נשמר במשתנה סביבה CLUB_WHATSAPP_URL ב-Vercel, כך שאיפוס קישור לא דורש שינוי קוד.
+    if (action === 'communityLink') {
+      res.setHeader('Cache-Control', 'private, no-store')
+      const allowed = user.is_club_member === true || user.is_vip === true
+      return res.json({ url: allowed ? process.env.CLUB_WHATSAPP_URL || null : null })
+    }
+
     if (action === 'lastWatched') {
       await supabase
         .from('hadracot_users')
