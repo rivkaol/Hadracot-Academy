@@ -2,12 +2,14 @@
 // המפתח הסודי (service_role) נשאר כאן בצד השרת ולעולם לא נחשף לאתר הציבורי.
 import { createClient } from '@supabase/supabase-js'
 import crypto from 'node:crypto'
+import { createMockClient, resetMockDb } from './_lib/mock-db.js'
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE,
-  { auth: { persistSession: false } }
-)
+// סביבת בדיקות מבודדת (22.12.2026): מסד מדומה, בלי גיליון, בלי מיילים אמיתיים ובלי קישור הקבוצה.
+// כל כתובת זמנית (preview) ב-Vercel מדומה אוטומטית. מקומית: CLUB_MOCK_DB=1. באתר החי: אף פעם.
+const MOCK = process.env.VERCEL_ENV === 'preview' || (process.env.CLUB_MOCK_DB === '1' && process.env.VERCEL_ENV !== 'production')
+const supabase = MOCK
+  ? createMockClient()
+  : createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE, { auth: { persistSession: false } })
 
 // ג'ימייל מתעלם מנקודות ומ-+alias — מנרמלים זהה לייבוא כדי שאף אחת לא תינעל בחוץ.
 function normEmail(e = '') {
@@ -27,7 +29,7 @@ function normEmail(e = '') {
 // נכשל בשקט — לעולם לא חוסם את הרשמת האורחת או את הצפייה.
 async function pushToSheet(payload) {
   const url = process.env.SHEETS_WEBHOOK_URL
-  if (!url) return
+  if (!url || MOCK) return
   // הגנת timeout: אם הגיליון איטי/תקוע — לא חוסמים את השרת (הנתונים כבר נשמרו ב-Supabase לפני כן).
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 8000)
@@ -57,7 +59,8 @@ function normPhone(raw = '') {
 // החתימה כוללת את הסיסמה השמורה, כך ששינוי סיסמה מנתק את כל המכשירים.
 const SESSION_DAYS = 30
 function sessionKey() {
-  const base = process.env.SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE || ''
+  // בסביבת בדיקות חותמים במפתח אחר, כדי שאסימון בדיקה לא יתקבל לעולם באתר החי
+  const base = MOCK ? 'mock-only' : process.env.SESSION_SECRET || process.env.SUPABASE_SERVICE_ROLE || ''
   return crypto.createHash('sha256').update('hadracot-session:' + base).digest()
 }
 function sign(email, exp, storedPw) {
@@ -135,14 +138,74 @@ const csvToIds = (s) =>
 const idsToCsv = (arr) =>
   Array.from(new Set(arr.map(Number).filter((n) => !isNaN(n)))).join(',')
 
-async function getUser(email) {
+async function getUser(email, rawEmail) {
   const { data, error } = await supabase
     .from('hadracot_users')
     .select('*')
     .eq('email', email)
     .maybeSingle()
   if (error) throw error
-  return data
+  if (data) return data
+  // חלק מהחברות נשמרו עם נקודה בכתובת ג'ימייל (לפני הנרמול). ג'ימייל מתעלם מנקודות, אז זו אותה תיבה.
+  const raw = String(rawEmail || '').trim().toLowerCase()
+  if (!raw || raw === email) return null
+  const { data: byRaw, error: e2 } = await supabase.from('hadracot_users').select('*').eq('email', raw).maybeSingle()
+  if (e2) throw e2
+  return byRaw
+}
+
+// מדידת כניסות לטובת חוויית החברות: רק לחברה קיימת, בלי סיסמה, טלפון או IP.
+async function logAuthEvent(eventName, user, reason) {
+  if (!user) return
+  try {
+    await supabase.from('hadracot_events').insert({ event_name: eventName, email: user.email, meta: reason ? { reason } : null })
+  } catch (e) {
+    console.error('auth event log failed', e)
+  }
+}
+
+// ---- כניסה בקוד חד-פעמי למייל (22.12.2026, בסביבת בדיקות בלבד עד אישור) ----
+// 6 ספרות, תקף 10 דקות, שימוש אחד, עד 5 ניסיונות לקוד, עד 3 קודים ברבע שעה למייל.
+// במסד נשמרת רק טביעה (HMAC) של הקוד, לא הקוד עצמו. שום יומן לא מכיל קוד.
+const CODE_MINUTES = 10
+const CODE_MAX_ATTEMPTS = 5
+const CODE_MAX_PER_WINDOW = 3
+// הכניסה בקוד פעילה רק בסביבת הבדיקות, או כשהופעלה במפורש (LOGIN_CODE_ENABLED=1) ויש דרך לשלוח מייל.
+const CODE_LOGIN_ON = MOCK || (process.env.LOGIN_CODE_ENABLED === '1' && !!process.env.LOGIN_MAIL_URL)
+// תקרה יומית לכל האתר: ג'ימייל מאפשר כ-100 מיילים ביום, והצפה לא תחסום לרבקה את המייל. הכניסה עם הטלפון ממשיכה.
+const CODE_MAX_PER_DAY = Number(process.env.LOGIN_CODES_PER_DAY) || 60
+function codeHash(email, code) {
+  return crypto.createHmac('sha256', sessionKey()).update(`login-code|${email}|${code}`).digest('base64url')
+}
+// בטבלת הקודים אין כתובת מייל, רק טביעה שלה
+function emailKey(email) {
+  return crypto.createHmac('sha256', sessionKey()).update(`login-email|${email}`).digest('base64url')
+}
+// שליחת המייל: במצב מדומה => תיבה מדומה. באמת => Apps Script נפרד (LOGIN_MAIL_URL), רק כשהוגדר.
+async function sendLoginCodeMail(to, name, code) {
+  if (MOCK) {
+    await supabase.from('mock_outbox').insert({ to, subject: 'הקוד שלך לכניסה למועדון', body: `היי ${name || ''}, הקוד שלך: ${code}. הוא תקף ל-${CODE_MINUTES} דקות.` })
+    return true
+  }
+  const url = process.env.LOGIN_MAIL_URL
+  if (!url) return false
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 8000)
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: process.env.LOGIN_MAIL_SECRET || '', to, name: name || '', code, minutes: CODE_MINUTES }),
+      signal: ctrl.signal,
+    })
+    // Apps Script עונה 200 גם כשלא שלח, לכן קוראים את התשובה
+    return r.ok && (await r.json()).ok === true
+  } catch (e) {
+    console.error('login mail failed') // בלי כתובת ובלי קוד ביומן
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function publicUser(u) {
@@ -394,17 +457,109 @@ export default async function handler(req, res) {
       return res.json({ status: 'created', name })
     }
 
+    // ---- כניסה בקוד למייל ----
+    // אילו דרכי כניסה פעילות. הקוד מופיע רק כשיש דרך לשלוח אותו (או בסביבת הבדיקות).
+    if (action === 'authOptions') {
+      return res.json({ code: CODE_LOGIN_ON, mock: MOCK })
+    }
+    // כבוי בשרת, לא רק מוסתר במסך: בלי הפעלה מפורשת אי אפשר לבקש קוד או להיכנס איתו.
+    if ((action === 'requestCode' || action === 'verifyCode') && !CODE_LOGIN_ON) {
+      return res.status(404).json({ error: 'disabled' })
+    }
+    // requestCode: תמיד אותה תשובה ("אם המייל רשום, נשלח קוד"), כדי שאי אפשר לגלות מי רשומה.
+    if (action === 'requestCode') {
+      const started = Date.now()
+      const ip = clientIp(req)
+      if (!email || !email.includes('@')) return res.status(400).json({ error: 'email' })
+      const key = emailKey(email)
+      if (await tooManyFails('c:' + key, ip)) return res.status(429).json({ error: 'rate' })
+      // אותה מכסה למייל רשום ולא רשום, אחרת החסימה עצמה הייתה מגלה מי רשומה.
+      const since = new Date(Date.now() - FAIL_WINDOW_MIN * 60000).toISOString()
+      const { count, error: cErr } = await supabase.from('hadracot_login_codes').select('id', { count: 'exact', head: true }).eq('email_key', key).gte('created_at', since)
+      if (cErr) throw cErr
+      if ((count || 0) >= CODE_MAX_PER_WINDOW) return res.status(429).json({ error: 'rate' })
+      const dayAgo = new Date(Date.now() - 86400000).toISOString()
+      const { count: today, error: dErr } = await supabase.from('hadracot_login_codes').select('id', { count: 'exact', head: true }).gte('created_at', dayAgo)
+      if (dErr) throw dErr
+      if ((today || 0) >= CODE_MAX_PER_DAY) {
+        console.error('login code daily cap reached')
+        return res.status(503).json({ error: 'code_unavailable' })
+      }
+      const user = await getUser(email, body.email)
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+      // קוד חדש מבטל את הקודמים. למייל לא רשום נשמרת שורה "מנוצלת" לצורך המכסה בלבד.
+      await supabase.from('hadracot_login_codes').update({ used: true }).eq('email_key', key).eq('used', false)
+      const { error: iErr } = await supabase.from('hadracot_login_codes').insert({
+        email_key: key, code_hash: codeHash(email, code), attempts: 0, used: !user,
+        expires_at: new Date(Date.now() + CODE_MINUTES * 60000).toISOString(),
+      })
+      if (iErr) throw iErr
+      if (user) {
+        const sent = await sendLoginCodeMail(user.email, user.name, code)
+        await logAuthEvent(sent ? 'login_code_sent' : 'login_code_send_failed', user)
+      } else {
+        await recordFail('c:' + key, ip, 'code_request')
+      }
+      // זמן תגובה דומה בשני המקרים
+      if (!MOCK) await new Promise((ok) => setTimeout(ok, Math.max(0, 2500 - (Date.now() - started))))
+      return res.json({ ok: true })
+    }
+
+    // verifyCode: מייל + 6 ספרות => נכנסת, ומקבלת אותו אסימון כניסה כמו בכניסה בטלפון.
+    if (action === 'verifyCode') {
+      const ip = clientIp(req)
+      const code = String(body.code || '').replace(/\D/g, '')
+      if (!email) return res.status(401).json({ error: 'code' })
+      const user = await getUser(email, body.email)
+      if (await tooManyFails('u:' + email, ip)) {
+        await logAuthEvent('login_blocked', user)
+        return res.status(429).json({ error: 'rate' })
+      }
+      const fail = async (why) => {
+        await recordFail('u:' + email, ip, 'code')
+        await logAuthEvent('login_failed', user, why)
+        return res.status(401).json({ error: 'code' })
+      }
+      const { data: rows } = await supabase.from('hadracot_login_codes').select('*').eq('email_key', emailKey(email)).eq('used', false).order('created_at', { ascending: false }).limit(1)
+      const row = rows && rows[0]
+      if (!user || !row || code.length !== 6) return fail('code')
+      if (Date.parse(row.expires_at) < Date.now() || row.attempts >= CODE_MAX_ATTEMPTS) return fail('code_expired')
+      // כל ניסיון "נתפס" לפני ההשוואה, בעדכון מותנה: ניסיונות במקביל לא עוקפים את המגבלה.
+      const { data: claimed } = await supabase.from('hadracot_login_codes').update({ attempts: row.attempts + 1 }).eq('id', row.id).eq('attempts', row.attempts).eq('used', false).select('id')
+      if (!claimed || claimed.length !== 1) return fail('code')
+      if (!safeEqual(row.code_hash, codeHash(email, code))) return fail('code')
+      const { data: spent } = await supabase.from('hadracot_login_codes').update({ used: true }).eq('id', row.id).eq('used', false).select('id')
+      if (!spent || spent.length !== 1) return fail('code')
+      await logAuthEvent('login_success', user, 'code')
+      return res.json({ user: publicUser(user), token: makeToken(email, String(user.password || '')) })
+    }
+
+    // תיבת מייל מדומה: רק בסביבת הבדיקות, כדי לראות את הקוד בהדגמה. לא קיימת באתר החי.
+    if (action === 'mockOutbox' && MOCK) {
+      const { data } = await supabase.from('mock_outbox').select('*').eq('to', String(body.to || '').trim().toLowerCase()).order('created_at', { ascending: false }).limit(3)
+      return res.json({ messages: data || [] })
+    }
+    if (action === 'mockReset' && MOCK) {
+      resetMockDb()
+      return res.json({ ok: true })
+    }
+
     // ---- מכאן ואילך: פעולות חברות המזוהות לפי מייל+סיסמה. סיסמה שגויה => 401 ----
     // password = הסיסמה מטופס הכניסה, או אסימון כניסה (v1.…) שנשמר בדפדפן.
     const ip = clientIp(req)
-    if (await tooManyFails('u:' + email, ip)) return res.status(429).json({ error: 'rate' })
-    const user = email ? await getUser(email) : null
+    const user = email ? await getUser(email, body.email) : null
+    if (await tooManyFails('u:' + email, ip)) {
+      if (action === 'login') await logAuthEvent('login_blocked', user)
+      return res.status(429).json({ error: 'rate' })
+    }
     if (!checkCredential(user, email, password)) {
       if (email) await recordFail('u:' + email, ip, action === 'login' ? 'login' : 'action')
+      if (action === 'login') await logAuthEvent('login_failed', user, password.startsWith('v1.') ? 'expired_token' : 'password')
       return res.status(401).json({ error: 'auth' })
     }
 
     if (action === 'login') {
+      await logAuthEvent(password.startsWith('v1.') ? 'login_resumed' : 'login_success', user)
       return res.json({ user: publicUser(user), token: makeToken(email, String(user.password || '')) })
     }
 
@@ -413,14 +568,14 @@ export default async function handler(req, res) {
     if (action === 'communityLink') {
       res.setHeader('Cache-Control', 'private, no-store')
       const allowed = user.is_club_member === true || user.is_vip === true
-      return res.json({ url: allowed ? process.env.CLUB_WHATSAPP_URL || null : null })
+      return res.json({ url: allowed && !MOCK ? process.env.CLUB_WHATSAPP_URL || null : null })
     }
 
     if (action === 'lastWatched') {
       await supabase
         .from('hadracot_users')
         .update({ last_watched: Number(body.tutorialId) })
-        .eq('email', email)
+        .eq('email', user.email)
       return res.json({ ok: true })
     }
 
@@ -431,7 +586,7 @@ export default async function handler(req, res) {
       await supabase
         .from('hadracot_users')
         .update({ completed: idsToCsv(next) })
-        .eq('email', email)
+        .eq('email', user.email)
       return res.json({ ok: true, completed: Array.from(new Set(next)) })
     }
 
@@ -439,7 +594,7 @@ export default async function handler(req, res) {
       await supabase
         .from('hadracot_users')
         .update({ has_seen_onboarding: true })
-        .eq('email', email)
+        .eq('email', user.email)
       return res.json({ ok: true })
     }
 
@@ -451,7 +606,7 @@ export default async function handler(req, res) {
       const { data: existing } = await supabase
         .from('hadracot_member_progress')
         .select('watched_seconds,completed')
-        .eq('email', email)
+        .eq('email', user.email)
         .eq('tutorial_id', tid)
         .maybeSingle()
       const nowIso = new Date().toISOString()
@@ -461,7 +616,7 @@ export default async function handler(req, res) {
       const nextCompleted = hasExplicitCompleted ? body.completed : existing?.completed || false
       await supabase.from('hadracot_member_progress').upsert(
         {
-          email,
+          email: user.email,
           tutorial_id: tid,
           watched_seconds: Math.max(secs, existing?.watched_seconds || 0),
           duration_seconds: body.durationSeconds != null ? Number(body.durationSeconds) : undefined,
@@ -478,7 +633,7 @@ export default async function handler(req, res) {
       const { data } = await supabase
         .from('hadracot_notes')
         .select('text')
-        .eq('email', email)
+        .eq('email', user.email)
         .eq('tutorial_id', Number(body.tutorialId))
         .maybeSingle()
       return res.json({ text: data?.text || '' })
@@ -487,7 +642,7 @@ export default async function handler(req, res) {
     if (action === 'saveNote') {
       await supabase.from('hadracot_notes').upsert(
         {
-          email,
+          email: user.email,
           tutorial_id: Number(body.tutorialId),
           text: String(body.text || ''),
           updated_at: new Date().toISOString(),
@@ -501,7 +656,7 @@ export default async function handler(req, res) {
       const { data } = await supabase
         .from('hadracot_notes')
         .select('tutorial_id,text')
-        .eq('email', email)
+        .eq('email', user.email)
       const notes = (data || [])
         .filter((n) => n.text && String(n.text).trim())
         .map((n) => ({ tutorialId: Number(n.tutorial_id), text: n.text }))

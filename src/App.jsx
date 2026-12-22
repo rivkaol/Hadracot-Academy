@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from 'react'
-import { apiLogin, apiLastWatched, apiRegisterLead, apiMarkOnboardingSeen } from './api'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { apiLogin, apiLastWatched, apiRegisterLead, apiMarkOnboardingSeen, apiVerifyCode } from './api'
 import { useCatalog } from './useCatalog'
 import { useViewerState } from './hooks/useViewerState'
 import { trackEvent } from './lib/trackEvent'
@@ -308,7 +308,11 @@ export default function App() {
     }
   }, [])
 
-  const applyUser = (user, password) => {
+  // מכשיר אישי: נשארים מחוברות 30 יום (localStorage). מכשיר משותף: רק עד סגירת הדפדפן (sessionStorage).
+  const userStore = () => (sessionStorage.getItem('cached_user_data') ? sessionStorage : localStorage)
+  const applyUser = (user, password, remember) => {
+    const store = remember === false ? sessionStorage : remember === true ? localStorage : userStore()
+    if (remember !== undefined) { localStorage.removeItem('cached_user_data'); sessionStorage.removeItem('cached_user_data') }
     setUserEmail(user.email)
     setUserPassword(password)
     setUserName(user.name)
@@ -319,7 +323,7 @@ export default function App() {
     setHasSeenOnboarding(user.hasSeenOnboarding === true)
     setLastWatchedId(user.lastWatched || null)
     setIsAuthenticated(true)
-    localStorage.setItem(
+    store.setItem(
       'cached_user_data',
       JSON.stringify({
         email: user.email,
@@ -347,6 +351,7 @@ export default function App() {
     setCompletedTutorials([])
     setLastWatchedId(null)
     localStorage.removeItem('cached_user_data')
+    sessionStorage.removeItem('cached_user_data')
   }
 
   useEffect(() => {
@@ -373,7 +378,7 @@ export default function App() {
     const isLoginPath =
       window.location.pathname.replace(/\/+$/, '') === '/login' || params.get('login') === '1'
 
-    const cached = localStorage.getItem('cached_user_data')
+    const cached = sessionStorage.getItem('cached_user_data') || localStorage.getItem('cached_user_data')
     if (cached) {
       try {
         const data = JSON.parse(cached)
@@ -414,15 +419,18 @@ export default function App() {
     window.scrollTo(0, 0)
   }
 
-  const handleLoginSubmit = async (email, password) => {
+  const handleLoginSubmit = async (email, password, remember = true) => {
     setAuthLoading(true)
     setLoginError('')
     try {
       const typed = password.trim()
-      const { user, token } = await apiLogin(email, typed)
-      // נשמר אסימון כניסה, לא הסיסמה עצמה
+      // כניסה בקוד למייל מגיעה עם code: במקום סיסמה
+      const { user, token } = typed.startsWith('code:')
+        ? await apiVerifyCode(email, typed.slice(5))
+        : await apiLogin(email, typed)
+      // נשמר אסימון כניסה, לא הסיסמה עצמה ולא הקוד
       const pw = token || typed
-      applyUser(user, pw)
+      applyUser(user, pw, remember)
 
       const current = pendingTutorial
       setPendingTutorial(null)
@@ -437,14 +445,32 @@ export default function App() {
       }
       setAuthLoading(false)
     } catch (error) {
-      if (error.status === 401) {
-        setLoginError('המייל או הסיסמה אינם נכונים.')
+      if (error.status === 401 && password.startsWith('code:')) {
+        setLoginError('הקוד לא תואם, או שכבר עבר הזמן שלו. בדקי שהקלדת את 6 הספרות מהמייל האחרון שקיבלת, או בקשי קוד חדש.')
+      } else if (error.status === 401) {
+        setLoginError('לא הצלחנו להיכנס עם הפרטים האלה. בדקי שהמייל הוא המייל שאיתו נרשמת, ואת הטלפון אפשר להקליד רגיל, עם 0 בהתחלה.')
+      } else if (error.status === 429) {
+        setLoginError('היו כמה ניסיונות שלא הצליחו, אז עצרנו לרגע כדי לשמור על החשבון שלך. אפשר לנסות שוב בעוד רבע שעה, או לכתוב לי בוואטסאפ ואעזור לך.')
       } else {
         setLoginError('חלה שגיאה בהתחברות. ודאי שיש חיבור לאינטרנט ונסי שוב.')
       }
       setAuthLoading(false)
     }
   }
+
+  // קישור ישיר להדרכה: ?lesson=<id>. מחוברת → נפתח מיד. לא מחוברת → מסך כניסה, ואחריו ההדרכה.
+  const deepLessonDone = useRef(false)
+  useEffect(() => {
+    if (deepLessonDone.current || authLoading || catalogLoading || !tutorialsData?.length) return
+    const id = Number(new URLSearchParams(window.location.search).get('lesson'))
+    if (!id) { deepLessonDone.current = true; return }
+    const t = tutorialsData.flatMap((c) => c.tutorials || [c]).find((x) => Number(x.id) === id)
+    deepLessonDone.current = true
+    if (!t) return
+    trackEvent('lesson_link_open', { tutorialId: id })
+    if (isAuthenticated) handleSelectTutorial(t)
+    else { setPendingTutorial(t); setView('login') }
+  }, [authLoading, catalogLoading, tutorialsData, isAuthenticated]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLogout = () => {
     clearUser()
