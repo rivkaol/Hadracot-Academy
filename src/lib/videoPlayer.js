@@ -1,4 +1,5 @@
 import VimeoPlayer from '@vimeo/player'
+import { trackEvent } from './trackEvent'
 
 // Common player interface for the tutorial iframe, so the 5-minute trial gate and
 // progress tracking work the same whether the video is on Vimeo or YouTube.
@@ -38,6 +39,11 @@ function createYouTubeAdapter(iframe) {
         ytPlayer = new YT.Player(iframe, {
           events: {
             onReady: () => resolve(ytPlayer),
+            // סרטון שלא נפתח (הוסר, פרטי, חסום להטמעה): נרשם בלי פרטים אישיים, כדי שבדיקת התקינות תתריע.
+            onError: (e) => {
+              const id = (String(iframe.src || '').match(/embed\/([\w-]{6,})/) || [])[1] || null
+              trackEvent('video_error', { meta: { code: e?.data ?? null, video: id } })
+            },
             onStateChange: (e) => {
               handlers.state.forEach((fn) => fn(e.data))
               if (e.data === YT.PlayerState.PLAYING) {

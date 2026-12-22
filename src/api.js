@@ -8,6 +8,7 @@ async function call(action, payload) {
   if (!res.ok) {
     const err = new Error('api error')
     err.status = res.status
+    err.data = await res.json().catch(() => null)
     throw err
   }
   return res.json()
@@ -15,6 +16,11 @@ async function call(action, payload) {
 
 // cred = { email, password }
 export const apiLogin = (email, password) => call('login', { email, password })
+// כניסה בקוד למייל
+export const apiAuthOptions = () => call('authOptions', {})
+export const apiRequestCode = (email) => call('requestCode', { email })
+export const apiVerifyCode = (email, code) => call('verifyCode', { email, code })
+export const apiMockOutbox = (to) => call('mockOutbox', { to }) // סביבת בדיקות בלבד
 export const apiLastWatched = (cred, tutorialId) => call('lastWatched', { ...cred, tutorialId })
 export const apiSetCompleted = (cred, tutorialId, done) =>
   call('setCompleted', { ...cred, tutorialId, done })

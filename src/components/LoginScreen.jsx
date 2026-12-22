@@ -1,16 +1,65 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { ChevronRight, Mail, KeyRound, Loader, Sparkles, MessageCircle } from 'lucide-react'
 import { pricingConfig } from '../pricing'
+import { apiAuthOptions, apiRequestCode, apiMockOutbox } from '../api'
 
 export default function LoginScreen({ onLogin, onCancel, isLoading, error, pendingTutorial, clearError, prefillEmail, knownMember }) {
   const [emailInput, setEmailInput] = useState(prefillEmail || '')
   const [passwordInput, setPasswordInput] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [remember, setRemember] = useState(true)
+  // כניסה בקוד למייל: מופיעה רק כשהשרת אומר שהיא פעילה
+  const [codeEnabled, setCodeEnabled] = useState(false)
+  const [isMock, setIsMock] = useState(false)
+  const [mode, setMode] = useState('phone') // 'code' | 'phone'
+  const [codeSentTo, setCodeSentTo] = useState('')
+  const [codeInput, setCodeInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [codeMsg, setCodeMsg] = useState('')
+  const [cooldown, setCooldown] = useState(0)
+  const [mockCode, setMockCode] = useState('')
+
+  useEffect(() => {
+    apiAuthOptions()
+      .then((o) => { if (o.code) { setCodeEnabled(true); setMode('code') } setIsMock(!!o.mock) })
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000)
+    return () => clearTimeout(t)
+  }, [cooldown])
+
+  const sendCode = async () => {
+    const em = emailInput.trim()
+    if (!em || sending || cooldown > 0) return
+    setSending(true); setCodeMsg(''); if (clearError) clearError()
+    try {
+      await apiRequestCode(em)
+      setCodeSentTo(em); setCodeInput(''); setCooldown(30)
+      if (isMock) {
+        const { messages } = await apiMockOutbox(em.toLowerCase())
+        setMockCode(((messages[0] && messages[0].body) || '').match(/\d{6}/)?.[0] || '')
+      }
+    } catch (e) {
+      setCodeMsg(e.status === 429
+        ? 'ביקשת כמה קודים ברצף, אז עצרנו לרגע. אפשר לבקש שוב בעוד רבע שעה, או לכתוב לי בוואטסאפ.'
+        : e.status === 503
+        ? 'אי אפשר לשלוח קוד כרגע. אפשר להיכנס עם מספר הטלפון, בקישור למטה.'
+        : 'לא הצלחנו לשלוח קוד כרגע. בדקי את החיבור לאינטרנט ונסי שוב.')
+    }
+    setSending(false)
+  }
+  const submitCode = (value) => {
+    const c = String(value).replace(/\D/g, '').slice(0, 6)
+    setCodeInput(c)
+    if (c.length === 6 && !isLoading) onLogin(codeSentTo, 'code:' + c, remember)
+  }
 
   const handleSubmit = (e) => {
     e.preventDefault()
     if (emailInput.trim() && passwordInput.trim()) {
-      onLogin(emailInput.trim(), passwordInput.trim())
+      onLogin(emailInput.trim(), passwordInput.trim(), remember)
     }
   }
 
@@ -54,10 +103,90 @@ export default function LoginScreen({ onLogin, onCancel, isLoading, error, pendi
             </div>
           ) : (
             <p className="text-[#4A433E] text-[17px] mb-6 font-medium leading-[1.8]">
-              {pendingTutorial ? 'התחברי כדי לגשת להדרכות שרכשת' : 'היכנסי עם המייל ומספר הטלפון שלך'}
+              {pendingTutorial ? 'התחברי כדי לגשת להדרכה' : mode === 'code' ? 'נשלח לך קוד קצר למייל, ואת בפנים' : 'היכנסי עם המייל ומספר הטלפון שלך'}
             </p>
           )}
 
+          {mode === 'code' ? (
+            <div className="space-y-5 text-right">
+              {!codeSentTo ? (
+                <>
+                  <div>
+                    <label htmlFor="code-email" className="block text-base font-bold text-[#2B2724] mb-2 px-1">כתובת המייל שלך</label>
+                    <div className="relative">
+                      <input
+                        id="code-email"
+                        type="email"
+                        autoComplete="email"
+                        value={emailInput}
+                        onChange={(e) => setEmailInput(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendCode() } }}
+                        placeholder="name@example.com"
+                        className="w-full p-4 pr-12 bg-[#FFFFFF] border border-gray-300 rounded-2xl outline-none focus:ring-2 focus:ring-[#A0627A] transition-all text-[#2B2724] text-[17px]"
+                        disabled={sending}
+                      />
+                      <div className="absolute right-4 top-1/2 -translate-y-1/2"><Mail size={20} className="text-gray-500" /></div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={sendCode}
+                    disabled={sending || !emailInput.trim()}
+                    className="w-full bg-[#7E3F55] hover:-translate-y-0.5 disabled:bg-gray-300 disabled:cursor-not-allowed text-white py-4 rounded-full font-bold text-lg shadow-[0_4px_0_rgba(0,0,0,0.18)] transition-all flex items-center justify-center gap-2"
+                  >
+                    {sending ? <><Loader size={20} className="animate-spin text-white" /> שולחת...</> : 'שלחי לי קוד כניסה למייל'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-[17px] text-[#2B2724] leading-[1.7] text-center">
+                    אם המייל הזה רשום אצלנו, נשלח אליו עכשיו קוד בן 6 ספרות:<br /><b dir="ltr">{codeSentTo}</b><br />
+                    <span className="text-[15px] text-[#4A433E]">לא רואה אותו? כדאי להציץ בקידומי מכירות ובספאם, או לבדוק אם נרשמת עם מייל אחר.</span>
+                  </p>
+                  {isMock && mockCode && (
+                    <div className="bg-[#FFF6D6] border border-[#E6C766] text-[#5A4A10] text-[15px] p-3 rounded-xl text-center">
+                      סביבת בדיקות בלבד: הקוד שנשלח לתיבה המדומה הוא <b dir="ltr">{mockCode}</b>
+                    </div>
+                  )}
+                  <label htmlFor="login-code" className="sr-only">הקוד מהמייל</label>
+                  <input
+                    id="login-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    dir="ltr"
+                    maxLength={6}
+                    value={codeInput}
+                    onChange={(e) => submitCode(e.target.value)}
+                    placeholder="______"
+                    className="w-full p-4 text-center tracking-[0.6em] font-bold text-3xl bg-white border-2 border-[#A0627A]/60 rounded-2xl outline-none focus:ring-2 focus:ring-[#A0627A]"
+                    disabled={isLoading}
+                  />
+                  <label className="flex items-center gap-3 text-[16px] text-[#2B2724] cursor-pointer select-none">
+                    <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="w-6 h-6 accent-[#7E3F55]" />
+                    זה המכשיר האישי שלי, להישאר מחוברת
+                  </label>
+                  {isLoading && <p className="text-center text-[#7E3F55] font-bold flex items-center justify-center gap-2"><Loader size={18} className="animate-spin" /> נכנסת...</p>}
+                  <div className="flex flex-col items-center gap-1">
+                    <button type="button" onClick={sendCode} disabled={cooldown > 0 || sending} className="text-[#7E3F55] font-bold underline underline-offset-4 py-2 disabled:text-gray-400 disabled:no-underline">
+                      {cooldown > 0 ? `אפשר לבקש קוד חדש בעוד ${cooldown} שניות` : 'הקוד לא הגיע? שלחי לי קוד חדש'}
+                    </button>
+                    <button type="button" onClick={() => { setCodeSentTo(''); setCodeInput(''); if (clearError) clearError() }} className="text-[#4A433E] text-[15px] underline underline-offset-4 py-1">
+                      להקליד מייל אחר
+                    </button>
+                  </div>
+                </>
+              )}
+              {(codeMsg || error) && (
+                <div role="alert" className="bg-red-50 text-red-700 text-base font-medium p-3 rounded-xl border border-red-100 text-center">{codeMsg || error}</div>
+              )}
+              <button type="button" onClick={() => { setMode('phone'); if (clearError) clearError() }} className="w-full text-[#1F4A3A] text-[16px] font-bold underline underline-offset-4 py-2">
+                מעדיפה להיכנס עם מספר הטלפון
+              </button>
+            </div>
+          ) : (
+            <>
           <form onSubmit={handleSubmit} className="space-y-5 text-right">
             <div>
               <label htmlFor="login-email" className="block text-base font-bold text-[#2B2724] mb-2 px-1">כתובת מייל</label>
@@ -122,6 +251,16 @@ export default function LoginScreen({ onLogin, onCancel, isLoading, error, pendi
               </div>
             </div>
 
+            <label className="flex items-center gap-3 mt-1 text-[16px] text-[#2B2724] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+                className="w-6 h-6 accent-[#7E3F55]"
+              />
+              זה המכשיר האישי שלי, להישאר מחוברת
+            </label>
+
             {error && (
               <div role="alert" className="bg-red-50 text-red-700 text-base font-medium p-3 rounded-xl border border-red-100 text-center mt-2">
                 {error}
@@ -142,6 +281,13 @@ export default function LoginScreen({ onLogin, onCancel, isLoading, error, pendi
               )}
             </button>
           </form>
+              {codeEnabled && (
+                <button type="button" onClick={() => { setMode('code'); if (clearError) clearError() }} className="w-full mt-3 text-[#1F4A3A] text-[16px] font-bold underline underline-offset-4 py-2">
+                  להיכנס עם קוד למייל, בלי סיסמה
+                </button>
+              )}
+            </>
+          )}
 
           <a
             href={helpUrl}
@@ -150,7 +296,7 @@ export default function LoginScreen({ onLogin, onCancel, isLoading, error, pendi
             className="mt-5 inline-flex items-center justify-center gap-2 w-full text-[#1F4A3A] font-bold text-base underline underline-offset-4 py-2"
           >
             <MessageCircle size={20} aria-hidden="true" />
-            לא מצליחה להיכנס? כתבי לי בוואטסאפ
+            זקוקה לעזרה בכניסה? כתבי לי בוואטסאפ
           </a>
 
           <div className="mt-6 pt-6 border-t border-gray-100 text-center">
